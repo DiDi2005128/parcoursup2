@@ -1,9 +1,5 @@
-# Journal des décisions — Projet Parcoursup
+# Décisions techniques — Projet Parcoursup
 
-## 1. Périmètre des donn�## 1. Périmètrretenue## 1. Périmètre des donn�## 1. Périmètrretenue## 1. Périmètre des donn�## 1. Périmètrretenue## 1. Périmètre des donn�## 1. Périmètrretenue## 1. Périmètre des donn�## 1. Péreste## 1. Périmètre des donn�# (ignorés par Git). La table consolidée et nettoyée est exportée en Parquet (`data/processed/parcoursup_2023_2025.parquet`).
-
-## 2. Schéma standardisé (contrat entre collecte et analyse)
-Toutes les sessions sont alignées sur les colonnes courtes suivantes :
-- `session` (int)
-- `filiere_agregee` (st- `filiere_agregee` (st- `filiere_agregee` (st- `filiere_agregee` (st- `filiere_agregee` (st- `filiere_agregee` (st- `filiere_agregee` (st- `filiere_agregee` (st- `filiere_agregee` (st- `filiere_agrege` - `filiere_agregee` (st- `filiere_agregee` (st- `filiere_agregee` (st- `filiere_agregee` (st- `filiere_agregee` (st- `filiere_agregee` (st- `filiere_agregee` omme(ca- `filiere_agregee` (st- `filieé- `filiere_agregee` (st- `filiere_agregeeextrêmes :** Les formations à très faible capacité (< 10 places) sont conservées mais signalées dans l'analyse.
-- **Reproductibilité :** Aucun chemin absolu dans le code (`pathlib.Path` relatif à la racine du dépôt) et dépendances figées dans `requirements.txt`.
+- Périmètre : sessions 2023, 2024 et 2025 (open data MESR / SIES, licence Etalab 2.0).
+- Stockage : CSV bruts dans `data/raw/` (ignorés par Git), table propre exportée en `.parquet` dans `data/processed/parcoursup_2023_2025.parquet`.
+- Colonnes standardisées : `session`, `filiere_agregee- Colonnes standardisées : `session`, `filiere_agregee- Colonne`, `cap- Colonnes staacces`, `- Colonnes standardisées : `session`, `filiere_agregee- Colonnes standardisées : `session`, `filiere_agregee- Colonne`, `cap- Colonnes staacces`, `- Colonnes standarden d- Colonnes ne).
