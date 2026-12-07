@@ -1,29 +1,26 @@
 """Chargement, nettoyage et consolidation des données Parcoursup (2023-2025).
 
-Lit les 3 CSV bruts depuis `data/raw/`, harmonise les noms de colonnes et
-les modalités (`statut`, `region`), calcule les indicateurs de sélectivité
-(`ratio_pression`, `petite_capacite`) et exporte la table finale en Parquet
-dans `data/processed/parcoursup_2023_2025.parquet`.
+Lit les 3 CSV bruts dans `data/raw/`, standardise les 10 colonnes utiles,
+ajoute les indicateurs de sélectivité (`ratio_pression` et `petite_capacite`)
+et sauvegarde le tout dans `data/processed/parcoursup_2023_2025.parquet`.
 """
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
-# Chemins relatifs depuis la racine du dépôt (évite tout chemin en dur)
+# Chemins relatifs depuis la racine du dépôt (pour que ça marche sur les PC du binôme)
 ROOT = Path(__file__).resolve().parent.parent
 RAW_DIR = ROOT / "data" / "raw"
 PROCESSED_DIR = ROOT / "data" / "processed"
 OUTPUT_PATH = PROCESSED_DIR / "parcoursup_2023_2025.parquet"
 
-SESSIONS = (2023, 2024, 2025)
+SESSIONS = [2023, 2024, 2025]
 
-# Correspondance entre les colonnes exactes des CSV MESR (identiques sur 2023-2025)
-# et notre schéma standardisé de 10 colonnes.
-# Attention aux caractères spéciaux dans les en-têtes officiels : apostrophe
-# typographique `’` et points de suspension `…`.
-COLONNES_SOURCE = {
+# Mapping entre les noms exacts des colonnes dans les CSV du ministère (identiques
+# sur 2023, 2024 et 2025) et notre schéma standardisé de 10 colonnes.
+# NB : les en-têtes officiels utilisent l'apostrophe courbe `’` et `…`.
+COLONNES_MAPPING = {
     "Session": "session",
     "Filière de formation très agrégée": "filiere_agregee",
     "Statut de l’établissement de la filière de formation (public, privé…)": "statut",
@@ -36,14 +33,10 @@ COLONNES_SOURCE = {
     "% d’admis néo bacheliers boursiers": "pct_admis_boursiers",
 }
 
-# Clé métier conservée temporairement pour repérer d'éventuels vrais doublons
-# avant de projeter le DataFrame sur les 10 colonnes finales.
-CLE_METIER_RAW = "cod_aff_form"
-
-# Entre 2023 et 2024-2025, certaines régions changent légèrement d'orthographe
-# dans les fichiers officiels (tirets ou article "La"). On les unifie ici
-# pour éviter que des régions soient coupées en deux sur les graphiques.
-HARMONISATION_REGIONS = {
+# Certaines régions changent légèrement d'écriture entre 2023 et 2024-2025
+# (ex. "Grand Est" vs "Grand-Est", "Centre-Val de Loire" vs "Centre").
+# On les harmonise pour que les regroupements par région soient justes.
+CORRECTIONS_REGIONS = {
     "Centre": "Centre-Val de Loire",
     "Grand-Est": "Grand Est",
     "Nouvelle Aquitaine": "Nouvelle-Aquitaine",
@@ -52,159 +45,107 @@ HARMONISATION_REGIONS = {
     "Provence Alpes Côte d'Azur": "Provence-Alpes-Côte d'Azur",
 }
 
-ORDRE_COLONNES = [
-    "session",
-    "filiere_agregee",
-    "statut",
-    "region",
-    "departement",
-    "formation",
-    "nb_candidats",
-    "capacite",
-    "taux_acces",
-    "pct_admis_boursiers",
-    "ratio_pression",
-    "petite_capacite",
-]
 
+def charger_session(session: int) -> pd.DataFrame:
+    """Charge un CSV annuel avec le bon séparateur (`;`) et l'encodage UTF-8 BOM."""
+    fichier = RAW_DIR / f"parcoursup_{session}.csv"
 
-def charger_csv_session(session: int) -> pd.DataFrame:
-    """Charge le CSV d'une session donnée en gérant le séparateur `;` et le BOM UTF-8."""
-    chemin = RAW_DIR / f"parcoursup_{session}.csv"
-    if not chemin.exists():
-        raise FileNotFoundError(
-            f"Fichier introuvable : {chemin}. Lance d'abord `python src/download.py`."
-        )
+    # `utf-8-sig` enlève automatiquement le caractère invisible BOM en début de fichier
+    df = pd.read_csv(fichier, sep=";", encoding="utf-8-sig", low_memory=False)
 
-    # `utf-8-sig` supprime automatiquement le BOM (\ufeff) présent en début de fichier
-    df = pd.read_csv(chemin, sep=";", encoding="utf-8-sig", low_memory=False)
-
-    # Vérifie que toutes les colonnes attendues existent bien dans ce millésime
-    attendues = list(COLONNES_SOURCE.keys()) + [CLE_METIER_RAW]
-    manquantes = [col for col in attendues if col not in df.columns]
-    if manquantes:
-        raise ValueError(
-            f"Colonnes manquantes dans {chemin.name} : {manquantes}"
-        )
-
-    # On garde temporairement `cod_aff_form` pour la déduplication métier
-    df = df[attendues].rename(columns=COLONNES_SOURCE)
+    # On garde aussi `cod_aff_form` le temps de vérifier les doublons (retiré ensuite)
+    colonnes_a_garder = list(COLONNES_MAPPING.keys()) + ["cod_aff_form"]
+    df = df[colonnes_a_garder].rename(columns=COLONNES_MAPPING)
     return df
 
 
-def normaliser_statut(serie: pd.Series) -> pd.Series:
-    """Regroupe les statuts d'établissement en deux catégories : `Public` ou `Privé`."""
-    # Dans les fichiers bruts, le privé se décline en plusieurs libellés
-    # ("Privé sous contrat d'association", "Privé enseignement supérieur", "Privé hors contrat").
-    propre = serie.astype("string").str.strip()
-    resultat = pd.Series(pd.NA, index=serie.index, dtype="string")
-    resultat[propre.str.lower().eq("public").fillna(False)] = "Public"
-    resultat[propre.str.lower().str.startswith("privé", na=False)] = "Privé"
-    return resultat
-
-
-def convertir_numerique(serie: pd.Series) -> pd.Series:
-    """Convertit une colonne en numérique (gère aussi les éventuelles virgules décimales)."""
-    if pd.api.types.is_numeric_dtype(serie):
-        return pd.to_numeric(serie, errors="coerce")
-    nettoyee = serie.astype("string").str.strip().str.replace(",", ".", regex=False)
-    return pd.to_numeric(nettoyee, errors="coerce")
-
-
-def nettoyer_et_consolider(dfs: list[pd.DataFrame]) -> tuple[pd.DataFrame, int]:
-    """Assemble les millésimes, nettoie les types, supprime les doublons et calcule les ratios."""
+def nettoyer_donnees(dfs: list[pd.DataFrame]) -> pd.DataFrame:
+    """Concatène les sessions, nettoie les types/modalités et calcule les indicateurs."""
+    # 1. Empilement des 3 millésimes dans une seule table
     df = pd.concat(dfs, ignore_index=True)
 
-    # 1. Suppression des doublons éventuels sur la clé métier (session + code formation)
-    # On le fait avant de retirer `cod_aff_form` pour ne pas confondre deux
-    # établissements différents qui auraient le même intitulé de formation et les mêmes chiffres.
+    # 2. Suppression des éventuels doublons sur la clé (session + cod_aff_form)
+    # On vérifie avant d'enlever `cod_aff_form`, sinon deux lycées différents avec
+    # la même formation et les mêmes effectifs pourraient passer pour des doublons.
     nb_avant = len(df)
-    df = df.drop_duplicates(subset=["session", CLE_METIER_RAW]).copy()
+    df = df.drop_duplicates(subset=["session", "cod_aff_form"]).copy()
     nb_doublons = nb_avant - len(df)
-    df = df.drop(columns=[CLE_METIER_RAW])
+    df = df.drop(columns=["cod_aff_form"])
+    print(f"\nDoublons supprimés : {nb_doublons}")
 
-    # 2. Nettoyage des colonnes texte et harmonisation des modalités
-    for col in ("filiere_agregee", "region", "departement", "formation"):
+    # 3. Nettoyage des colonnes texte (suppression des espaces en trop)
+    for col in ("filiere_agregee", "statut", "region", "departement", "formation"):
         df[col] = df[col].astype("string").str.strip()
 
-    df["statut"] = normaliser_statut(df["statut"])
-    df["region"] = df["region"].replace(HARMONISATION_REGIONS)
+    # Dans les CSV bruts, le privé a plusieurs sous-catégories ("Privé sous contrat...",
+    # "Privé hors contrat", etc.) : on simplifie tout en "Public" vs "Privé".
+    df.loc[df["statut"].str.startswith("Privé", na=False), "statut"] = "Privé"
 
-    # 3. Nettoyage et typage des colonnes numériques
-    df["session"] = convertir_numerique(df["session"]).astype("int64")
-    df["nb_candidats"] = convertir_numerique(df["nb_candidats"]).astype("Int64")
-    df["capacite"] = convertir_numerique(df["capacite"]).astype("Int64")
-    df["taux_acces"] = convertir_numerique(df["taux_acces"]).astype("float64")
-    df["pct_admis_boursiers"] = convertir_numerique(
-        df["pct_admis_boursiers"]
-    ).astype("float64")
+    # Harmonisation des noms de régions entre 2023 et 2024-2025
+    df["region"] = df["region"].replace(CORRECTIONS_REGIONS)
 
-    # 4. Colonnes calculées pour l'analyse de la sélectivité
-    # On évite la division par zéro quand `capacite == 0` (ou manquante) -> NaN
-    capacite_valide = df["capacite"].where(df["capacite"] > 0)
-    df["ratio_pression"] = (
-        df["nb_candidats"].astype("float64") / capacite_valide.astype("float64")
-    )
-    # Remplace d'éventuels +/-inf par NaN par sécurité
-    df["ratio_pression"] = df["ratio_pression"].replace([np.inf, -np.inf], np.nan)
+    # 4. Conversion propre des colonnes numériques
+    df["session"] = pd.to_numeric(df["session"], errors="coerce").astype("int64")
+    for col in ("nb_candidats", "capacite", "taux_acces", "pct_admis_boursiers"):
+        if not pd.api.types.is_numeric_dtype(df[col]):
+            df[col] = df[col].astype("string").str.replace(",", ".", regex=False)
+        df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    # Indicateur booléen pour repérer les formations à très petite capacité (< 10 places),
-    # où les pourcentages et ratios varient fortement d'une année sur l'autre.
-    df["petite_capacite"] = df["capacite"].lt(10).fillna(False).astype(bool)
+    df["nb_candidats"] = df["nb_candidats"].astype("Int64")
+    df["capacite"] = df["capacite"].astype("Int64")
+    df["taux_acces"] = df["taux_acces"].astype("float64")
+    df["pct_admis_boursiers"] = df["pct_admis_boursiers"].astype("float64")
 
-    # Remet les colonnes dans l'ordre du schéma standardisé
-    df = df[ORDRE_COLONNES].reset_index(drop=True)
-    return df, nb_doublons
+    # 5. Colonnes calculées pour le dashboard
+    # Ratio de pression = candidats / capacité (NaN si capacité vaut 0 pour éviter inf)
+    capacites_valides = df["capacite"].astype("float64").where(df["capacite"] > 0)
+    df["ratio_pression"] = df["nb_candidats"].astype("float64") / capacites_valides
+
+    # Booléen pour repérer les petites formations (< 10 places), plus sensibles aux écarts
+    df["petite_capacite"] = (df["capacite"] < 10).fillna(False).astype(bool)
+
+    return df.reset_index(drop=True)
 
 
-def afficher_resume(df: pd.DataFrame, nb_doublons: int) -> None:
-    """Affiche un bilan lisible dans le terminal pour contrôler la qualité de la table."""
-    print("\n=== Résumé de la consolidation Parcoursup (2023-2025) ===")
-    print(f"Total de lignes : {len(df):,} | Colonnes : {df.shape[1]}")
-    print(f"Doublons supprimés (clé session + cod_aff_form) : {nb_doublons}")
+def afficher_resume(df: pd.DataFrame) -> None:
+    """Affiche un bilan rapide en console (volumes, manquants et aperçu)."""
+    print(f"Table finale : {len(df):,} lignes x {df.shape[1]} colonnes")
 
     print("\n--- Lignes par session ---")
     print(df["session"].value_counts().sort_index().to_string())
 
-    print("\n--- Répartition par statut ---")
+    print("\n--- Répartition Public / Privé ---")
     print(df["statut"].value_counts(dropna=False).to_string())
 
-    print("\n--- Valeurs manquantes par colonne ---")
+    print("\n--- Valeurs manquantes ---")
     manquants = df.isna().sum()
-    pct = (df.isna().mean() * 100).round(2)
-    bilan_na = pd.DataFrame({"nb_manquants": manquants, "pct": pct})
-    print(bilan_na[bilan_na["nb_manquants"] > 0].to_string())
-    if (manquants == 0).all():
+    manquants = manquants[manquants > 0]
+    if manquants.empty:
         print("Aucune valeur manquante.")
+    else:
+        print(manquants.to_string())
 
-    nb_cap_zero = int((df["capacite"] == 0).sum())
-    nb_petites = int(df["petite_capacite"].sum())
-    print(
-        f"\nCapacités nulles (ratio_pression = NaN) : {nb_cap_zero} | "
-        f"Petites capacités (< 10 places) : {nb_petites:,}"
-    )
-
-    print("\n--- Types des colonnes ---")
-    print(df.dtypes.to_string())
-
-    print("\n--- Aperçu (5 premières lignes) ---")
+    print(f"\nFormations à petite capacité (< 10 places) : {df['petite_capacite'].sum():,}")
+    print("\n--- Aperçu des 5 premières lignes ---")
     print(df.head(5).to_string())
 
 
 def main() -> None:
+    """Charge les 3 sessions, nettoie les données et exporte le fichier Parquet."""
     dfs = []
     for session in SESSIONS:
-        df_session = charger_csv_session(session)
-        print(f"[{session}] Chargé : {len(df_session):,} lignes")
+        df_session = charger_session(session)
+        print(f"[{session}] {len(df_session):,} lignes chargées")
         dfs.append(df_session)
 
-    df_final, nb_doublons = nettoyer_et_consolider(dfs)
-    afficher_resume(df_final, nb_doublons)
+    df_final = nettoyer_donnees(dfs)
+    afficher_resume(df_final)
 
+    # Création du dossier `data/processed/` si besoin puis export en Parquet
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     df_final.to_parquet(OUTPUT_PATH, index=False)
     taille_mo = OUTPUT_PATH.stat().st_size / 1e6
-    print(f"\nExport Parquet réussi : {OUTPUT_PATH.relative_to(ROOT)} ({taille_mo:.2f} Mo)")
+    print(f"\nExport terminé : {OUTPUT_PATH.relative_to(ROOT)} ({taille_mo:.2f} Mo)")
 
 
 if __name__ == "__main__":
