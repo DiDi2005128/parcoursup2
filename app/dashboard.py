@@ -43,6 +43,119 @@ COLONNES_MINIMALES = (
     "pct_admis_boursiers",
 )
 
+# Palette sobre bleu ardoise / gris acier (contraste lisible, sans tons vifs).
+PALETTE_ARDOISE = ["#DCE3EB", "#64748B", "#1E3A5F"]
+PALETTE_HEATMAP = ["#F1F5F9", "#94A3B8", "#1E3A5F"]
+COULEUR_LIGNE = "#334155"
+COULEURS_STATUT = {"Public": "#1E3A5F", "Privé": "#94A3B8"}
+
+# Zones géographiques hors France métropolitaine dans les libellés MESR harmonisés.
+ZONES_HORS_METROPOLE = frozenset(
+    {
+        "Etranger",
+        "Guadeloupe",
+        "Guyane",
+        "La Réunion",
+        "Martinique",
+        "Mayotte",
+        "Polynésie française",
+        "Saint-Martin",
+    }
+)
+
+
+def appliquer_style_sobre() -> None:
+    """Applique une charte graphique sobre et claire (blanc / gris ardoise)."""
+    st.markdown(
+        """
+        <style>
+            .stApp {
+                background-color: #F7F8FA;
+                color: #111827;
+            }
+            [data-testid="stSidebar"] {
+                background-color: #FFFFFF;
+                border-right: 1px solid #E2E6EC;
+            }
+            [data-testid="stMetric"] {
+                background-color: #FFFFFF;
+                border: 1px solid #E2E6EC;
+                border-radius: 6px;
+                padding: 14px 16px;
+            }
+            [data-testid="stMetricLabel"] {
+                color: #4B5563;
+            }
+            [data-testid="stMetricValue"] {
+                color: #111827;
+            }
+            [data-testid="stMetricDelta"],
+            [data-testid="stMetricDelta"] > div {
+                color: #4B5563 !important;
+            }
+            [data-testid="stMetricDelta"] svg {
+                display: none;
+            }
+            [data-testid="stExpander"] {
+                background-color: #FFFFFF;
+                border: 1px solid #E2E6EC;
+                border-radius: 6px;
+            }
+            .stTabs [data-baseweb="tab-list"] {
+                gap: 12px;
+                border-bottom: 1px solid #E2E6EC;
+            }
+            .stTabs [data-baseweb="tab"] {
+                color: #4B5563;
+            }
+            .stTabs [aria-selected="true"] {
+                color: #111827;
+                font-weight: 600;
+            }
+            .scope-box {
+                background-color: #F7F8FA;
+                border: 1px solid #E2E6EC;
+                border-radius: 6px;
+                padding: 10px 12px;
+                font-size: 0.85rem;
+                color: #4B5563;
+                line-height: 1.45;
+                margin-top: 8px;
+            }
+            .scope-box strong {
+                color: #111827;
+            }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def styliser_graphe(chart: alt.Chart | alt.LayerChart) -> alt.Chart | alt.LayerChart:
+    """Applique un thème Altair épuré (fond blanc, grilles et labels entiers)."""
+    return (
+        chart.configure(background="transparent")
+        .configure_view(stroke="#E2E6EC", strokeWidth=1, fill="#FFFFFF")
+        .configure_axis(
+            grid=True,
+            gridColor="#EEF1F4",
+            gridWidth=1,
+            domainColor="#CBD5E1",
+            tickColor="#CBD5E1",
+            labelColor="#4B5563",
+            titleColor="#111827",
+            labelFontSize=12,
+            titleFontSize=12,
+            labelLimit=0,
+            titlePadding=10,
+        )
+        .configure_legend(
+            labelColor="#4B5563",
+            titleColor="#111827",
+            labelLimit=0,
+        )
+    )
+
 
 def formater_entier(valeur: float) -> str:
     """Formate un effectif avec séparateur de milliers français."""
@@ -104,6 +217,13 @@ def afficher_etat_donnees_absentes() -> None:
     st.stop()
 
 
+def _resumer_selection(selection: list[str], total: int, etiquette_tous: str) -> str:
+    """Formate l'état d'un filtre multiple (vide = toutes les modalités)."""
+    if not selection:
+        return f"{etiquette_tous} ({total})"
+    return f"{len(selection)} / {total}"
+
+
 def filtrer_donnees(df: pd.DataFrame) -> pd.DataFrame:
     """Applique les filtres globaux de la barre latérale à toutes les vues."""
     st.sidebar.header("Filtres globaux")
@@ -115,17 +235,25 @@ def filtrer_donnees(df: pd.DataFrame) -> pd.DataFrame:
     statuts = sorted(df["statut"].dropna().astype(str).unique())
 
     sel_sessions = st.sidebar.multiselect("Session", sessions, default=sessions)
-    sel_filieres = st.sidebar.multiselect("Filière agrégée", filieres, default=filieres)
-    sel_regions = st.sidebar.multiselect("Région", regions, default=regions)
-    sel_statuts = st.sidebar.multiselect("Statut", statuts, default=statuts)
-
-    masque = (
-        df["session"].isin(sel_sessions)
-        & df["filiere_agregee"].astype(str).isin(sel_filieres)
-        & regions_serie.isin(sel_regions)
-        & df["statut"].astype(str).isin(sel_statuts)
+    sel_filieres = st.sidebar.multiselect(
+        "Filière agrégée (vide = toutes)",
+        filieres,
+        default=[],
+    )
+    sel_regions = st.sidebar.multiselect(
+        "Région (vide = toutes)",
+        regions,
+        default=[],
     )
 
+    masque = df["session"].isin(sel_sessions)
+    if sel_filieres:
+        masque = masque & df["filiere_agregee"].astype(str).isin(sel_filieres)
+    if sel_regions:
+        masque = masque & regions_serie.isin(sel_regions)
+
+    sel_depts: list[str] = []
+    departements: list[str] = []
     if "departement" in df.columns:
         departements = sorted(df["departement"].dropna().astype(str).unique())
         sel_depts = st.sidebar.multiselect(
@@ -135,6 +263,9 @@ def filtrer_donnees(df: pd.DataFrame) -> pd.DataFrame:
         )
         if sel_depts:
             masque = masque & df["departement"].astype(str).isin(sel_depts)
+
+    sel_statuts = st.sidebar.multiselect("Statut", statuts, default=statuts)
+    masque = masque & df["statut"].astype(str).isin(sel_statuts)
 
     exclure_petites = st.sidebar.checkbox(
         f"Exclure les formations < {SEUIL_PETITE_CAPACITE} places",
@@ -147,11 +278,35 @@ def filtrer_donnees(df: pd.DataFrame) -> pd.DataFrame:
     if exclure_petites:
         masque = masque & (~df["petite_capacite"])
 
-    return df.loc[masque].copy()
+    df_filtre = df.loc[masque].copy()
+    resume_depts = (
+        _resumer_selection(sel_depts, len(departements), "tous")
+        if departements
+        else "N/D"
+    )
+    nb_filtre_txt = formater_entier(len(df_filtre))
+    nb_total_txt = formater_entier(len(df))
+    petites_txt = "exclues" if exclure_petites else "incluses"
+    st.sidebar.markdown(
+        f"""
+        <div class="scope-box">
+            <strong>Périmètre actif :</strong>
+            {nb_filtre_txt} / {nb_total_txt} formations<br>
+            Sessions : {len(sel_sessions)} / {len(sessions)} ·
+            Statuts : {len(sel_statuts)} / {len(statuts)}<br>
+            Filières : {_resumer_selection(sel_filieres, len(filieres), "toutes")}<br>
+            Régions : {_resumer_selection(sel_regions, len(regions), "toutes")} ·
+            Dép. : {resume_depts}<br>
+            Capacités &lt; 10 places : {petites_txt}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    return df_filtre
 
 
 def afficher_kpis(df: pd.DataFrame) -> None:
-    """Affiche les 4 KPIs de tête en distinguant pression et taux d'accès MESR."""
+    """Affiche 4 KPIs neutres distinguant pression et taux d'accès MESR."""
     nb_formations = len(df)
     nb_petites = int(df["petite_capacite"].sum())
     pct_petites = (100.0 * nb_petites / nb_formations) if nb_formations else 0.0
@@ -166,8 +321,10 @@ def afficher_kpis(df: pd.DataFrame) -> None:
     col1.metric(
         "Formations analysées",
         formater_entier(nb_formations),
-        delta=f"{formater_entier(nb_petites)} < 10 places ({pct_petites:.1f} %)",
+        delta=f"Dont {formater_entier(nb_petites)} < 10 places ({pct_petites:.1f} %)",
         delta_color="off",
+        delta_arrow="off",
+        border=True,
         help="Nombre de formations Parcoursup retenues par les filtres actifs.",
     )
     col2.metric(
@@ -175,6 +332,8 @@ def afficher_kpis(df: pd.DataFrame) -> None:
         formater_flottant(ratio_global, 1),
         delta=f"Médiane par formation : {formater_flottant(ratio_median, 1)}",
         delta_color="off",
+        delta_arrow="off",
+        border=True,
         help=(
             "Ratio calculé = somme des candidats / somme des places valides. "
             "Mesure la demande brute par place, distincte du taux d'accès MESR."
@@ -185,6 +344,8 @@ def afficher_kpis(df: pd.DataFrame) -> None:
         formater_flottant(taux_acces_median, 0, " %"),
         delta="Indicateur officiel MESR",
         delta_color="off",
+        delta_arrow="off",
+        border=True,
         help=(
             "Part de candidats ayant reçu une proposition d'admission (publiée par "
             "le MESR, non recalculable depuis les effectifs agrégés)."
@@ -195,6 +356,8 @@ def afficher_kpis(df: pd.DataFrame) -> None:
         formater_flottant(boursiers_median, 0, " %"),
         delta=f"Capacité cumulée : {formater_entier(cap_totale)} places",
         delta_color="off",
+        delta_arrow="off",
+        border=True,
         help="Pourcentage médian de néo-bacheliers boursiers parmi les admis.",
     )
 
@@ -226,8 +389,8 @@ def afficher_encart_limites(df: pd.DataFrame) -> None:
         )
 
 
-def construire_graphe_evolution(df_session: pd.DataFrame) -> tuple[str, alt.Chart]:
-    """Construit le constat et le graphique d'évolution par session."""
+def construire_graphe_evolution(df_session: pd.DataFrame) -> tuple[str, alt.LayerChart]:
+    """Construit le constat et le graphique sobre d'évolution par session."""
     donnees = df_session.dropna(subset=["ratio_agrege"]).sort_values("session")
     if len(donnees) == 1:
         ligne = donnees.iloc[0]
@@ -247,9 +410,9 @@ def construire_graphe_evolution(df_session: pd.DataFrame) -> tuple[str, alt.Char
 
     ligne_chart = (
         alt.Chart(donnees)
-        .mark_line(color="#31688e", strokeWidth=3)
+        .mark_line(color=COULEUR_LIGNE, strokeWidth=2.5)
         .encode(
-            x=alt.X("session:O", title="Session (année)"),
+            x=alt.X("session:O", title="Session (année)", axis=alt.Axis(labelAngle=0)),
             y=alt.Y(
                 "ratio_agrege:Q",
                 title="Pression agrégée (candidats / place)",
@@ -259,18 +422,13 @@ def construire_graphe_evolution(df_session: pd.DataFrame) -> tuple[str, alt.Char
     )
     points_chart = (
         alt.Chart(donnees)
-        .mark_point(filled=True, size=110)
+        .mark_point(filled=True, size=95, color="#1E3A5F")
         .encode(
             x=alt.X("session:O", title="Session (année)"),
             y=alt.Y(
                 "ratio_agrege:Q",
                 title="Pression agrégée (candidats / place)",
                 scale=alt.Scale(zero=True),
-            ),
-            color=alt.Color(
-                "ratio_agrege:Q",
-                scale=alt.Scale(scheme="viridis"),
-                title="Candidats / place",
             ),
             tooltip=[
                 alt.Tooltip("session:O", title="Session (année)"),
@@ -288,11 +446,12 @@ def construire_graphe_evolution(df_session: pd.DataFrame) -> tuple[str, alt.Char
             ],
         )
     )
-    return titre, (ligne_chart + points_chart).properties(height=300)
+    graphe = styliser_graphe((ligne_chart + points_chart).properties(height=300))
+    return titre, graphe
 
 
-def construire_graphe_heatmap(df_croise: pd.DataFrame) -> tuple[str, alt.Chart]:
-    """Construit la matrice `session x filiere_agregee` avec palette cividis."""
+def construire_graphe_heatmap(df_croise: pd.DataFrame) -> tuple[str, alt.LayerChart]:
+    """Construit la matrice `session x filiere_agregee` en nuances ardoise."""
     donnees = df_croise.dropna(subset=["ratio_agrege"]).copy()
     derniere_session = int(donnees["session"].max())
     sous_ensemble = donnees[donnees["session"] == derniere_session]
@@ -313,13 +472,18 @@ def construire_graphe_heatmap(df_croise: pd.DataFrame) -> tuple[str, alt.Chart]:
     )
 
     base = alt.Chart(donnees).encode(
-        x=alt.X("session:O", title="Session (année)"),
-        y=alt.Y("filiere_agregee:N", sort=ordre_filieres, title="Filière agrégée"),
+        x=alt.X("session:O", title="Session (année)", axis=alt.Axis(labelAngle=0)),
+        y=alt.Y(
+            "filiere_agregee:N",
+            sort=ordre_filieres,
+            title="Filière agrégée",
+            axis=alt.Axis(labelLimit=0),
+        ),
     )
-    rect = base.mark_rect().encode(
+    rect = base.mark_rect(stroke="#FFFFFF", strokeWidth=1).encode(
         color=alt.Color(
             "ratio_agrege:Q",
-            scale=alt.Scale(scheme="cividis"),
+            scale=alt.Scale(range=PALETTE_HEATMAP),
             title="Candidats / place",
         ),
         tooltip=[
@@ -338,19 +502,22 @@ def construire_graphe_heatmap(df_croise: pd.DataFrame) -> tuple[str, alt.Chart]:
             ),
         ],
     )
-    texte = base.mark_text(baseline="middle", fontWeight="bold").encode(
+    texte = base.mark_text(baseline="middle", fontWeight="bold", fontSize=12).encode(
         text=alt.Text("ratio_agrege:Q", format=".1f"),
         color=alt.condition(
             alt.datum.ratio_agrege > milieu,
-            alt.value("black"),
-            alt.value("white"),
+            alt.value("#FFFFFF"),
+            alt.value("#111827"),
         ),
     )
-    return titre, (rect + texte).properties(height=max(260, 36 * len(ordre_filieres)))
+    graphe = styliser_graphe(
+        (rect + texte).properties(height=max(260, 36 * len(ordre_filieres)))
+    )
+    return titre, graphe
 
 
 def construire_graphe_filieres(df_fil: pd.DataFrame) -> tuple[str, alt.Chart]:
-    """Construit le classement des filières par pression agrégée."""
+    """Construit le classement sobre des filières par pression agrégée."""
     donnees = df_fil.dropna(subset=["ratio_agrege"]).sort_values(
         "ratio_agrege", ascending=False
     )
@@ -361,17 +528,22 @@ def construire_graphe_filieres(df_fil: pd.DataFrame) -> tuple[str, alt.Chart]:
     )
     chart = (
         alt.Chart(donnees)
-        .mark_bar()
+        .mark_bar(cornerRadiusEnd=2)
         .encode(
             x=alt.X(
                 "ratio_agrege:Q",
                 title="Pression agrégée (candidats / place)",
                 scale=alt.Scale(zero=True),
             ),
-            y=alt.Y("filiere_agregee:N", sort="-x", title="Filière agrégée"),
+            y=alt.Y(
+                "filiere_agregee:N",
+                sort="-x",
+                title="Filière agrégée",
+                axis=alt.Axis(labelLimit=0),
+            ),
             color=alt.Color(
                 "ratio_agrege:Q",
-                scale=alt.Scale(scheme="viridis"),
+                scale=alt.Scale(range=PALETTE_ARDOISE),
                 title="Candidats / place",
             ),
             tooltip=[
@@ -389,9 +561,9 @@ def construire_graphe_filieres(df_fil: pd.DataFrame) -> tuple[str, alt.Chart]:
                 ),
             ],
         )
-        .properties(height=max(240, 34 * len(donnees)))
+        .properties(height=max(250, 34 * len(donnees)))
     )
-    return titre, chart
+    return titre, styliser_graphe(chart)
 
 
 def construire_graphe_statut_filiere(df_sf: pd.DataFrame) -> tuple[str, alt.Chart]:
@@ -415,26 +587,34 @@ def construire_graphe_statut_filiere(df_sf: pd.DataFrame) -> tuple[str, alt.Char
                 f"Public vs Privé à filière égale : écart maximal sur "
                 f"{fil_ecart} ({val_ecart:.1f} cand./place)"
             )
+
     ordre_filieres = (
         donnees.groupby("filiere_agregee", observed=True)["ratio_agrege"]
         .mean()
         .sort_values(ascending=False)
         .index.tolist()
     )
+    domaine = list(COULEURS_STATUT.keys())
+    couleurs = list(COULEURS_STATUT.values())
     chart = (
         alt.Chart(donnees)
-        .mark_bar(stroke="#1f2937", strokeWidth=0.5)
+        .mark_bar(cornerRadiusEnd=2)
         .encode(
             x=alt.X(
                 "ratio_agrege:Q",
                 title="Pression agrégée (candidats / place)",
                 scale=alt.Scale(zero=True),
             ),
-            y=alt.Y("filiere_agregee:N", sort=ordre_filieres, title="Filière agrégée"),
+            y=alt.Y(
+                "filiere_agregee:N",
+                sort=ordre_filieres,
+                title="Filière agrégée",
+                axis=alt.Axis(labelLimit=0),
+            ),
             yOffset=alt.YOffset("statut:N"),
             color=alt.Color(
                 "statut:N",
-                scale=alt.Scale(scheme="cividis"),
+                scale=alt.Scale(domain=domaine, range=couleurs),
                 title="Statut d'établissement",
             ),
             tooltip=[
@@ -453,39 +633,50 @@ def construire_graphe_statut_filiere(df_sf: pd.DataFrame) -> tuple[str, alt.Char
                 ),
             ],
         )
-        .properties(height=max(280, 44 * donnees["filiere_agregee"].nunique()))
+        .properties(height=max(290, 44 * donnees["filiere_agregee"].nunique()))
     )
-    return titre, chart
+    return titre, styliser_graphe(chart)
 
 
 def construire_graphe_regions(df_reg: pd.DataFrame) -> tuple[str, alt.Chart]:
-    """Classe les régions selon la pression agrégée."""
+    """Classe les régions selon la pression agrégée avec labels intégraux."""
     donnees = df_reg.dropna(subset=["ratio_agrege"]).sort_values(
         "ratio_agrege", ascending=False
     )
     top = donnees.iloc[0]
     titre = (
-        f"{top['region']} enregistre la pression régionale la plus élevée : "
+        f"{top['region']} enregistre la pression la plus élevée du périmètre : "
         f"{top['ratio_agrege']:.1f} candidats par place"
     )
     chart = (
         alt.Chart(donnees)
-        .mark_bar()
+        .mark_bar(cornerRadiusEnd=2)
         .encode(
             x=alt.X(
                 "ratio_agrege:Q",
                 title="Pression agrégée (candidats / place)",
                 scale=alt.Scale(zero=True),
             ),
-            y=alt.Y("region:N", sort="-x", title="Région"),
+            y=alt.Y(
+                "region:N",
+                sort="-x",
+                title="Région",
+                axis=alt.Axis(labelLimit=0),
+            ),
             color=alt.Color(
                 "ratio_agrege:Q",
-                scale=alt.Scale(scheme="viridis"),
+                scale=alt.Scale(range=PALETTE_ARDOISE),
                 title="Candidats / place",
             ),
             tooltip=[
                 alt.Tooltip("region:N", title="Région"),
                 alt.Tooltip("nb_formations:Q", title="Formations", format=","),
+                alt.Tooltip("capacite:Q", title="Places cumulées", format=","),
+                alt.Tooltip(
+                    "nb_petites_capacites:Q",
+                    title="Formations < 10 places",
+                    format=",",
+                ),
                 alt.Tooltip(
                     "ratio_agrege:Q",
                     title="Pression agrégée (cand./place)",
@@ -498,9 +689,9 @@ def construire_graphe_regions(df_reg: pd.DataFrame) -> tuple[str, alt.Chart]:
                 ),
             ],
         )
-        .properties(height=max(280, 26 * len(donnees)))
+        .properties(height=max(260, 28 * len(donnees)))
     )
-    return titre, chart
+    return titre, styliser_graphe(chart)
 
 
 def construire_graphe_pression_acces(df_fs: pd.DataFrame) -> tuple[str, alt.Chart]:
@@ -512,7 +703,7 @@ def construire_graphe_pression_acces(df_fs: pd.DataFrame) -> tuple[str, alt.Char
     )
     chart = (
         alt.Chart(donnees)
-        .mark_circle(opacity=0.88, stroke="#1f2937", strokeWidth=0.8)
+        .mark_circle(opacity=0.88, stroke="#1E293B", strokeWidth=1)
         .encode(
             x=alt.X("ratio_agrege:Q", title="Pression agrégée (candidats / place)"),
             y=alt.Y(
@@ -527,7 +718,7 @@ def construire_graphe_pression_acces(df_fs: pd.DataFrame) -> tuple[str, alt.Char
             ),
             color=alt.Color(
                 "pct_admis_boursiers_median:Q",
-                scale=alt.Scale(scheme="cividis"),
+                scale=alt.Scale(range=PALETTE_ARDOISE),
                 title="Boursiers admis médian (%)",
             ),
             tooltip=[
@@ -553,7 +744,50 @@ def construire_graphe_pression_acces(df_fs: pd.DataFrame) -> tuple[str, alt.Char
         )
         .properties(height=360)
     )
-    return titre, chart
+    return titre, styliser_graphe(chart)
+
+
+def filtrer_perimetre_territorial(df: pd.DataFrame, mode: str) -> pd.DataFrame:
+    """Filtre la vue territoriale entre toutes zones, métropole ou hors métropole."""
+    if mode == "France métropolitaine uniquement":
+        masque = df["region"].notna() & (~df["region"].isin(ZONES_HORS_METROPOLE))
+        return df.loc[masque].copy()
+    if mode == "Hors métropole (DROM-COM & Etranger)":
+        return df.loc[df["region"].isin(ZONES_HORS_METROPOLE)].copy()
+    return df
+
+
+def afficher_alerte_etranger(df_zone: pd.DataFrame, df_reg: pd.DataFrame) -> None:
+    """Signale le faible volume et la structure atypique de « Etranger »."""
+    ligne_etr = df_reg[df_reg["region"] == "Etranger"]
+    if ligne_etr.empty:
+        return
+
+    info = ligne_etr.iloc[0]
+    nb_form = int(info["nb_formations"])
+    cap_totale = float(info["capacite"])
+    nb_petites = int(info["nb_petites_capacites"])
+    ratio_etr = float(info["ratio_agrege"])
+    part_pct = (100.0 * nb_form / len(df_zone)) if len(df_zone) else 0.0
+    sessions_etr = sorted(
+        int(s)
+        for s in df_zone.loc[df_zone["region"] == "Etranger", "session"]
+        .dropna()
+        .unique()
+    )
+    libelle_sessions = ", ".join(str(s) for s in sessions_etr) or "N/D"
+
+    st.info(
+        f"**Lecture critique — « Etranger » ({formater_flottant(ratio_etr, 1)} "
+        f"cand./place) :** ce regroupement ne compte que "
+        f"**{formater_entier(nb_form)} formations** ({part_pct:.2f} % du périmètre "
+        f"affiché, **{formater_entier(cap_totale)} places** au total, dont "
+        f"**{formater_entier(nb_petites)}** de moins de 10 places, observées "
+        f"uniquement sur la/les session(s) **{libelle_sessions}**). "
+        "Ce très faible volume et sa composition spécifique (écoles de "
+        "commerce/ingénieurs, IFSI) le rendent non directement comparable aux "
+        "régions métropolitaines."
+    )
 
 
 def afficher_onglet_evolution(df: pd.DataFrame, mention: str) -> None:
@@ -569,7 +803,7 @@ def afficher_onglet_evolution(df: pd.DataFrame, mention: str) -> None:
                 "Une seule session sélectionnée : sélectionnez plusieurs "
                 "millésimes pour visualiser l'évolution pluriannuelle."
             )
-        st.altair_chart(chart_evo, use_container_width=True)
+        st.altair_chart(chart_evo, width="stretch", theme=None)
         st.caption(
             f"{mention} | Pression agrégée = somme des candidats / somme des places."
         )
@@ -581,7 +815,7 @@ def afficher_onglet_evolution(df: pd.DataFrame, mention: str) -> None:
     else:
         titre_hm, chart_hm = construire_graphe_heatmap(df_croise)
         st.subheader(titre_hm)
-        st.altair_chart(chart_hm, use_container_width=True)
+        st.altair_chart(chart_hm, width="stretch", theme=None)
         st.caption(mention)
 
 
@@ -593,7 +827,7 @@ def afficher_onglet_filieres_statut(df: pd.DataFrame, mention: str) -> None:
     else:
         titre_fil, chart_fil = construire_graphe_filieres(df_fil)
         st.subheader(titre_fil)
-        st.altair_chart(chart_fil, use_container_width=True)
+        st.altair_chart(chart_fil, width="stretch", theme=None)
         st.caption(mention)
 
     st.divider()
@@ -603,7 +837,7 @@ def afficher_onglet_filieres_statut(df: pd.DataFrame, mention: str) -> None:
     else:
         titre_stat, chart_stat = construire_graphe_statut_filiere(df_statut)
         st.subheader(titre_stat)
-        st.altair_chart(chart_stat, use_container_width=True)
+        st.altair_chart(chart_stat, width="stretch", theme=None)
         st.caption(
             f"{mention} | Comparaison descriptive à filière égale "
             "(corrélation ≠ causalité)."
@@ -611,24 +845,40 @@ def afficher_onglet_filieres_statut(df: pd.DataFrame, mention: str) -> None:
 
 
 def afficher_onglet_territoires(df: pd.DataFrame, mention: str) -> None:
-    """Rend l'onglet régional et le croisement pression / taux d'accès / boursiers."""
-    df_reg = agreger_par(df, ["region"])
+    """Rend l'onglet régional avec option métropole et lecture critique Etranger."""
+    mode_geo = st.radio(
+        "Périmètre géographique de comparaison",
+        [
+            "Toutes les zones (avec Etranger et DROM-COM)",
+            "France métropolitaine uniquement",
+            "Hors métropole (DROM-COM & Etranger)",
+        ],
+        horizontal=True,
+        help=(
+            "Permet d'isoler la France métropolitaine ou les territoires hors "
+            "métropole pour comparer des volumes homogènes."
+        ),
+    )
+    df_zone = filtrer_perimetre_territorial(df, mode_geo)
+    df_reg = agreger_par(df_zone, ["region"])
+
     if df_reg["ratio_agrege"].dropna().empty:
-        st.info("Aucune région avec ratio valide sur ce périmètre.")
+        st.info("Aucune région avec ratio valide sur ce périmètre géographique.")
     else:
         titre_reg, chart_reg = construire_graphe_regions(df_reg)
         st.subheader(titre_reg)
-        st.altair_chart(chart_reg, use_container_width=True)
-        st.caption(mention)
+        afficher_alerte_etranger(df_zone, df_reg)
+        st.altair_chart(chart_reg, width="stretch", theme=None)
+        st.caption(f"{mention} | Vue géographique : {mode_geo}.")
 
     st.divider()
-    df_fs = agreger_par(df, ["filiere_agregee", "statut"])
+    df_fs = agreger_par(df_zone, ["filiere_agregee", "statut"])
     if df_fs.dropna(subset=["ratio_agrege", "taux_acces_median"]).empty:
         st.info("Données insuffisantes pour croiser pression et taux d'accès MESR.")
     else:
         titre_sc, chart_sc = construire_graphe_pression_acces(df_fs)
         st.subheader(titre_sc)
-        st.altair_chart(chart_sc, use_container_width=True)
+        st.altair_chart(chart_sc, width="stretch", theme=None)
         st.caption(
             f"{mention} | Lecture strictement descriptive : chaque bulle agrège "
             "un couple (filière, statut), sans modèle prédictif ni inférence causale."
@@ -671,7 +921,7 @@ def afficher_onglet_detail(df: pd.DataFrame, mention: str) -> None:
         )
         if col in detail.columns
     ]
-    st.dataframe(detail[colonnes_ordre], use_container_width=True, hide_index=True)
+    st.dataframe(detail[colonnes_ordre], width="stretch", hide_index=True)
     st.caption(f"{mention} | {formater_entier(len(detail))} ligne(s) affichée(s).")
 
 
@@ -701,6 +951,7 @@ def main() -> None:
         page_title="Sélectivité Parcoursup (2023-2025)",
         layout="wide",
     )
+    appliquer_style_sobre()
     st.title("Où se situe la sélectivité sur Parcoursup ?")
 
     if not PARQUET_PATH.exists():
