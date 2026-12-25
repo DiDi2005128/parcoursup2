@@ -12,10 +12,11 @@ Tableau de bord exploratoire et descriptif sur la sélectivité des formations p
 Depuis la racine du dépôt :
 
 ```bash
-# 1. Activer votre environnement virtuel (si utilisé)
-source .venv/bin/activate
+# Directement depuis la racine du projet :
+.venv/bin/streamlit run app/dashboard.py
 
-# 2. Lancer le tableau de bord Streamlit
+# Ou en activant d'abord l'environnement virtuel :
+source .venv/bin/activate
 streamlit run app/dashboard.py
 ```
 
@@ -59,10 +60,12 @@ ruff check .
 
 ```text
 parcoursup2/
+├── .streamlit/
+│   └── config.toml           # Thème clair institutionnel (#F7F8FA / #FFFFFF / #1E3A5F)
 ├── app/
-│   └── dashboard.py          # Interface Streamlit + graphiques Altair (viridis/cividis)
+│   └── dashboard.py          # Interface Streamlit + graphiques Altair sobres
 ├── docs/
-│   ├── anomalies.md          # Journal des anomalies identifiées (ANO-01..ANO-06)
+│   ├── anomalies.md          # Journal des anomalies identifiées (ANO-01..ANO-07)
 │   ├── decisions.md          # Décisions méthodologiques et techniques
 │   └── questions.md          # Questions de cadrage exploratoires
 ├── scripts/
@@ -74,7 +77,7 @@ parcoursup2/
 │   └── loading.py            # Consolidation et export Parquet
 ├── tests/
 │   └── test_indicators.py    # Tests unitaires (division par 0, NaN, inf, agrégations)
-├── pyproject.toml            # Configuration pytest
+├── pyproject.toml            # Configuration pytest et ruff
 ├── requirements.txt          # Dépendances Python du projet
 └── README.md
 ```

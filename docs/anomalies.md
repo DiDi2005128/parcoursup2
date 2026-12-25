@@ -12,6 +12,7 @@ Ce journal recense les anomalies de données, de schéma et d'application identi
 | ANO-04 | Libellés inter-sessions | Noms de régions divergents (2023 vs 2024–2025) et statuts `Privé*` | Mapping `CORRECTIONS_REGIONS` et regroupement `Privé` | Traité (`src/loading.py`) |
 | ANO-05 | Schéma `loading.py` vs `dev_xlsx_to_parquet.py` | `departement` (nom vs code), colonnes et indicateurs différents | `src/loading.py` fait foi ; `dashboard.py` recalcule les indicateurs | Traité (`app/dashboard.py`) |
 | ANO-06 | Données factices & sous-module | Fallback `fake_data()` en l'absence de Parquet ; gitlink vide `projet1-parcoursup` | `fake_data()` supprimé (état bloquant) ; gitlink à nettoyer | Traité / À valider |
+| ANO-07 | Zone « Etranger » | 15 formations (486 places, session 2023 uniquement) produisant un ratio atypique (`45.5`) | Encart critique dynamique + sélecteur métropole / hors métropole | Traité (`app/dashboard.py`) |
 
 ---
 
@@ -36,7 +37,7 @@ Ce journal recense les anomalies de données, de schéma et d'application identi
 - **Origine** : Changements d'écriture de régions (`"Grand-Est"` vs `"Grand Est"`, `"Centre"` vs `"Centre-Val de Loire"`, `"Réunion"` vs `"La Réunion"`, etc.) et granularité des statuts privés (`"Privé sous contrat..."`, `"Privé hors contrat"`).
 - **Risque** : Éclatement d'une même région ou du secteur privé sur plusieurs barres dans les visualisations.
 - **Traitement** : Normalisation via `CORRECTIONS_REGIONS` et regroupement `Privé* -> Privé` dans `src/loading.py`.
-- **À vérifier après chargement local des CSV** : Contrôler `df["region"].value_counts()` et `df["statut"].value_counts()` sur les 3 CSV bruts pour s'assurer qu'aucun nouveau libellé n'est apparu.
+- **Vérification sur les 3 CSV consolidés (42 200 lignes)** : 21 régions harmonisées (plus 188 valeurs manquantes) et 2 statuts stricts (`Public` : 33 059 ; `Privé` : 9 141).
 
 ### ANO-05 — Divergence de schéma entre `src/loading.py` et `scripts/dev_xlsx_to_parquet.py`
 - **Origine** : `src/loading.py` renomme `"Département de l’établissement"` en `departement` (nom complet) et ajoute `ratio_pression` / `petite_capacite` après dédoublonnage sur `(session, cod_aff_form)`. `scripts/dev_xlsx_to_parquet.py` renomme `"Code départemental..."` en `departement` et n'ajoute pas les indicateurs calculés.
@@ -47,3 +48,8 @@ Ce journal recense les anomalies de données, de schéma et d'application identi
 - **Origine** : L'ébauche initiale du dashboard générait des données aléatoires (`fake_data()`) lorsque le Parquet manquait ; par ailleurs, la racine contient une entrée gitlink `projet1-parcoursup` vide.
 - **Risque** : Confusion entre données synthétiques et données officielles MESR lors d'une démonstration.
 - **Traitement** : `fake_data()` entièrement supprimé ; le dashboard bloque l'affichage avec les instructions exactes de génération du Parquet réel. Nettoyage du gitlink `projet1-parcoursup` à valider sur `main` avec le binôme.
+
+### ANO-07 — Volume très faible et discontinuité temporelle de la zone « Etranger »
+- **Origine** : Dans le jeu consolidé 2023–2025, la modalité `region == "Etranger"` ne regroupe que **15 formations** (**486 places** cumulées, dont **1** à `< 10` places), présentes **uniquement en 2023** (absente en 2024 et 2025).
+- **Risque** : Son ratio agrégé (`45.5` candidats/place) place « Etranger » en tête du classement régional devant l'Île-de-France (`24.6`), alors que son périmètre est sans commune mesure avec celui d'une région métropolitaine.
+- **Traitement** : `app/dashboard.py` affiche une note critique chiffrée dès que « Etranger » figure dans le périmètre et propose un sélecteur de comparaison (`Toutes les zones`, `France métropolitaine uniquement`, `Hors métropole`).
