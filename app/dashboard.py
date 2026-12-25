@@ -110,7 +110,8 @@ def filtrer_donnees(df: pd.DataFrame) -> pd.DataFrame:
 
     sessions = sorted(int(s) for s in df["session"].dropna().unique())
     filieres = sorted(df["filiere_agregee"].dropna().astype(str).unique())
-    regions = sorted(df["region"].dropna().astype(str).unique())
+    regions_serie = df["region"].fillna("Non renseignée").astype(str)
+    regions = sorted(regions_serie.unique())
     statuts = sorted(df["statut"].dropna().astype(str).unique())
 
     sel_sessions = st.sidebar.multiselect("Session", sessions, default=sessions)
@@ -121,7 +122,7 @@ def filtrer_donnees(df: pd.DataFrame) -> pd.DataFrame:
     masque = (
         df["session"].isin(sel_sessions)
         & df["filiere_agregee"].astype(str).isin(sel_filieres)
-        & df["region"].astype(str).isin(sel_regions)
+        & regions_serie.isin(sel_regions)
         & df["statut"].astype(str).isin(sel_statuts)
     )
 

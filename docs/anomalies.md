@@ -6,9 +6,9 @@ Ce journal recense les anomalies de données, de schéma et d'application identi
 
 | ID | Domaine | Symptôme | Remédiation retenue | Statut |
 | --- | --- | --- | --- | --- |
-| ANO-01 | Ratio candidats / capacité | `capacite == 0` ou `< 0` génère une division par zéro ou `inf` | Retourner `NaN` et exclure des sommes appariées | Traité (`src/loading.py`, `src/indicators.py`) |
-| ANO-02 | Types & manquants | Virgules décimales (`,`), `NaN` / `<NA>` (`Int64`), infinis éventuels | Conversion `,` -> `.`, neutralisation `inf` -> `NaN` | Traité (`src/loading.py`, `src/indicators.py`) |
-| ANO-03 | Petites capacités (`< 10` places) | Faible dénominateur produisant des ratios extrêmes | Indicateur booléen `petite_capacite` + filtre optionnel | Traité (`src/indicators.py`, `app/dashboard.py`) |
+| ANO-01 | Ratio candidats / capacité | 7 lignes à `capacite == 0` (2023–2025) généreraient division par zéro ou `inf` | Retourner `NaN` et exclure des sommes appariées | Traité (`src/loading.py`, `src/indicators.py`) |
+| ANO-02 | Types & manquants | 188 `region`, 3 `departement`, 234 `taux_acces` manquants ; virgules décimales éventuelles | Conversion `,` -> `.`, neutralisation `inf` -> `NaN`, filtre `"Non renseignée"` | Traité (`src/loading.py`, `src/indicators.py`, `app/dashboard.py`) |
+| ANO-03 | Petites capacités (`< 10` places) | 1 753 formations (< 10 places sur 42 200) amplifient les ratios extrêmes | Indicateur booléen `petite_capacite` + filtre optionnel | Traité (`src/indicators.py`, `app/dashboard.py`) |
 | ANO-04 | Libellés inter-sessions | Noms de régions divergents (2023 vs 2024–2025) et statuts `Privé*` | Mapping `CORRECTIONS_REGIONS` et regroupement `Privé` | Traité (`src/loading.py`) |
 | ANO-05 | Schéma `loading.py` vs `dev_xlsx_to_parquet.py` | `departement` (nom vs code), colonnes et indicateurs différents | `src/loading.py` fait foi ; `dashboard.py` recalcule les indicateurs | Traité (`app/dashboard.py`) |
 | ANO-06 | Données factices & sous-module | Fallback `fake_data()` en l'absence de Parquet ; gitlink vide `projet1-parcoursup` | `fake_data()` supprimé (état bloquant) ; gitlink à nettoyer | Traité / À valider |
@@ -18,17 +18,17 @@ Ce journal recense les anomalies de données, de schéma et d'application identi
 ## Fiches détaillées
 
 ### ANO-01 — Capacité nulle ou invalide (`capacite <= 0`)
-- **Origine** : Lignes Parcoursup sans capacité ouverte déclarée ou avec capacité nulle (`0`).
+- **Origine** : Lignes Parcoursup sans capacité ouverte déclarée ou avec capacité nulle (`0`) : **7 lignes** observées sur les 42 200 formations 2023–2025.
 - **Risque** : `ZeroDivisionError`, valeurs `inf` / `-inf` bloquant le rendu Altair, ou gonflement du ratio agrégé si les candidats de ces lignes sont divisés par les places d'autres formations.
 - **Traitement** : `calculer_ratio_candidats_capacite()` retourne `NaN` si `capacite <= 0` ou `nb_candidats < 0`. `calculer_ratio_global()` et `agreger_par()` ne somment que les paires valides `(nb_candidats >= 0, capacite > 0)`.
 
 ### ANO-02 — Valeurs manquantes (`NaN` / `<NA>`) et séparateur décimal `,`
-- **Origine** : Exports CSV OpenDataSoft / MESR contenant potentiellement des virgules décimales ou des champs manquants (`taux_acces`, `pct_admis_boursiers`, `capacite`).
-- **Risque** : Échec de cast numérique ou fuite de `pd.NA` vers NumPy / Altair.
-- **Traitement** : Remplacement `,` -> `.` dans `src/loading.py` ; conversion systématique vers `float64` avec neutralisation des `inf` dans `src/indicators.py`.
+- **Origine** : Exports CSV OpenDataSoft / MESR contenant potentiellement des virgules décimales ou des champs manquants (sur 42 200 lignes 2023–2025 : **188** régions, **3** départements et **234** `taux_acces` manquants).
+- **Risque** : Échec de cast numérique, fuite de `pd.NA` vers NumPy / Altair, ou perte silencieuse des lignes sans région lors du filtrage par défaut.
+- **Traitement** : Remplacement `,` -> `.` dans `src/loading.py` ; conversion systématique vers `float64` avec neutralisation des `inf` dans `src/indicators.py` ; libellé `"Non renseignée"` conservé dans le filtre régional de `app/dashboard.py`.
 
 ### ANO-03 — Formations à petite capacité (`< 10` places)
-- **Origine** : Formations sélectives ou spécialisées à très petit effectif (`0 <= capacite < 10`).
+- **Origine** : Formations sélectives ou spécialisées à très petit effectif (`0 <= capacite < 10`) : **1 753 formations** observées sur 42 200 (2023–2025).
 - **Risque** : Effet de levier sur le ratio candidats/place pouvant tromper la lecture si présenté sans mise en garde.
 - **Traitement** : Colonne booléenne `petite_capacite` (`SEUIL_PETITE_CAPACITE = 10`), comptage dans les KPIs, encart Limites visible et case à cocher dans la barre latérale du dashboard pour tester la sensibilité sans ces formations.
 
