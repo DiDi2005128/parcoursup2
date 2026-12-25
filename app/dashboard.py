@@ -43,10 +43,11 @@ COLONNES_MINIMALES = (
     "pct_admis_boursiers",
 )
 
-# Palette sobre bleu ardoise / gris acier (contraste lisible, sans tons vifs).
-PALETTE_ARDOISE = ["#DCE3EB", "#64748B", "#1E3A5F"]
+# Palette institutionnelle sobre : bleu marine ardoise et gris acier.
+COULEUR_PRINCIPALE = "#1E3A5F"
+COULEUR_SECONDAIRE = "#94A3B8"
+PALETTE_ARDOISE = ["#CBD5E1", "#64748B", "#1E3A5F"]
 PALETTE_HEATMAP = ["#F1F5F9", "#94A3B8", "#1E3A5F"]
-COULEUR_LIGNE = "#334155"
 COULEURS_STATUT = {"Public": "#1E3A5F", "Privé": "#94A3B8"}
 
 # Zones géographiques hors France métropolitaine dans les libellés MESR harmonisés.
@@ -65,7 +66,7 @@ ZONES_HORS_METROPOLE = frozenset(
 
 
 def appliquer_style_sobre() -> None:
-    """Applique une charte graphique sobre et claire (blanc / gris ardoise)."""
+    """Applique une charte graphique sobre et éditoriale."""
     st.markdown(
         """
         <style>
@@ -75,13 +76,13 @@ def appliquer_style_sobre() -> None:
             }
             [data-testid="stSidebar"] {
                 background-color: #FFFFFF;
-                border-right: 1px solid #E2E6EC;
+                border-right: 1px solid #E5E7EB;
             }
             [data-testid="stMetric"] {
                 background-color: #FFFFFF;
-                border: 1px solid #E2E6EC;
-                border-radius: 6px;
-                padding: 14px 16px;
+                border: 1px solid #E5E7EB;
+                border-radius: 10px;
+                padding: 16px 18px;
             }
             [data-testid="stMetricLabel"] {
                 color: #4B5563;
@@ -98,12 +99,19 @@ def appliquer_style_sobre() -> None:
             }
             [data-testid="stExpander"] {
                 background-color: #FFFFFF;
-                border: 1px solid #E2E6EC;
-                border-radius: 6px;
+                border: 1px solid #E5E7EB;
+                border-radius: 10px;
+            }
+            [class*="st-key-chart_card_"] {
+                background-color: #FFFFFF;
+                border: 1px solid #E5E7EB !important;
+                border-radius: 10px !important;
+                padding: 18px 22px 14px 22px !important;
+                margin-bottom: 12px;
             }
             .stTabs [data-baseweb="tab-list"] {
                 gap: 12px;
-                border-bottom: 1px solid #E2E6EC;
+                border-bottom: 1px solid #E5E7EB;
             }
             .stTabs [data-baseweb="tab"] {
                 color: #4B5563;
@@ -114,8 +122,8 @@ def appliquer_style_sobre() -> None:
             }
             .scope-box {
                 background-color: #F7F8FA;
-                border: 1px solid #E2E6EC;
-                border-radius: 6px;
+                border: 1px solid #E5E7EB;
+                border-radius: 8px;
                 padding: 10px 12px;
                 font-size: 0.85rem;
                 color: #4B5563;
@@ -132,29 +140,41 @@ def appliquer_style_sobre() -> None:
 
 
 def styliser_graphe(chart: alt.Chart | alt.LayerChart) -> alt.Chart | alt.LayerChart:
-    """Applique un thème Altair épuré (fond blanc, grilles et labels entiers)."""
+    """Applique un thème Altair épuré sans bordure interne superflue."""
     return (
         chart.configure(background="transparent")
-        .configure_view(stroke="#E2E6EC", strokeWidth=1, fill="#FFFFFF")
+        .configure_view(stroke=None, fill="#FFFFFF")
         .configure_axis(
-            grid=True,
-            gridColor="#EEF1F4",
-            gridWidth=1,
             domainColor="#CBD5E1",
             tickColor="#CBD5E1",
             labelColor="#4B5563",
             titleColor="#111827",
             labelFontSize=12,
             titleFontSize=12,
+            titleFontWeight=500,
             labelLimit=0,
             titlePadding=10,
         )
         .configure_legend(
             labelColor="#4B5563",
             titleColor="#111827",
+            labelFontSize=12,
             labelLimit=0,
         )
     )
+
+
+def calculer_echelle_x(serie: pd.Series) -> tuple[float, float]:
+    """Calcule une borne supérieure et un pas propre (multiples de 5 ou 10)."""
+    val_max = float(serie.max()) if not serie.empty else 0.0
+    if not math.isfinite(val_max) or val_max <= 0:
+        return 10.0, 5.0
+    cible = val_max * 1.14
+    if cible <= 5.0:
+        return float(math.ceil(cible)), 1.0
+    if cible <= 30.0:
+        return float(math.ceil(cible / 5.0) * 5), 5.0
+    return float(math.ceil(cible / 10.0) * 10), 10.0
 
 
 def formater_entier(valeur: float) -> str:
@@ -390,7 +410,7 @@ def afficher_encart_limites(df: pd.DataFrame) -> None:
 
 
 def construire_graphe_evolution(df_session: pd.DataFrame) -> tuple[str, alt.LayerChart]:
-    """Construit le constat et le graphique sobre d'évolution par session."""
+    """Construit le constat et la courbe sobre d'évolution par session."""
     donnees = df_session.dropna(subset=["ratio_agrege"]).sort_values("session")
     if len(donnees) == 1:
         ligne = donnees.iloc[0]
@@ -403,51 +423,50 @@ def construire_graphe_evolution(df_session: pd.DataFrame) -> tuple[str, alt.Laye
         ecart = fin["ratio_agrege"] - debut["ratio_agrege"]
         signe = "+" if ecart >= 0 else ""
         titre = (
-            f"Entre {int(debut['session'])} et {int(fin['session'])}, la pression "
-            f"passe de {debut['ratio_agrege']:.1f} à {fin['ratio_agrege']:.1f} "
-            f"candidats par place ({signe}{ecart:.1f})"
+            f"Évolution {int(debut['session'])}–{int(fin['session'])} : "
+            f"{debut['ratio_agrege']:.1f} à {fin['ratio_agrege']:.1f} "
+            f"cand./place ({signe}{ecart:.1f})"
         )
 
-    ligne_chart = (
-        alt.Chart(donnees)
-        .mark_line(color=COULEUR_LIGNE, strokeWidth=2.5)
-        .encode(
-            x=alt.X("session:O", title="Session (année)", axis=alt.Axis(labelAngle=0)),
-            y=alt.Y(
-                "ratio_agrege:Q",
-                title="Pression agrégée (candidats / place)",
-                scale=alt.Scale(zero=True),
+    borne_y, pas_y = calculer_echelle_x(donnees["ratio_agrege"])
+    base = alt.Chart(donnees).encode(
+        x=alt.X(
+            "session:O",
+            title="Session",
+            axis=alt.Axis(labelAngle=0, grid=False),
+        ),
+        y=alt.Y(
+            "ratio_agrege:Q",
+            title="Candidats par place",
+            scale=alt.Scale(zero=True, domain=[0, borne_y]),
+            axis=alt.Axis(
+                tickCount=6,
+                tickMinStep=pas_y,
+                grid=True,
+                gridColor="#E5E7EB",
+                format=".0f",
             ),
-        )
+        ),
     )
-    points_chart = (
-        alt.Chart(donnees)
-        .mark_point(filled=True, size=95, color="#1E3A5F")
-        .encode(
-            x=alt.X("session:O", title="Session (année)"),
-            y=alt.Y(
-                "ratio_agrege:Q",
-                title="Pression agrégée (candidats / place)",
-                scale=alt.Scale(zero=True),
-            ),
-            tooltip=[
-                alt.Tooltip("session:O", title="Session (année)"),
-                alt.Tooltip("nb_formations:Q", title="Formations", format=","),
-                alt.Tooltip(
-                    "ratio_agrege:Q",
-                    title="Pression agrégée (cand./place)",
-                    format=".2f",
-                ),
-                alt.Tooltip(
-                    "ratio_median:Q",
-                    title="Pression médiane (cand./place)",
-                    format=".2f",
-                ),
-            ],
-        )
+    ligne_chart = base.mark_line(color=COULEUR_PRINCIPALE, strokeWidth=2.5)
+    points_chart = base.mark_point(
+        filled=True, size=85, color=COULEUR_PRINCIPALE
+    ).encode(
+        tooltip=[
+            alt.Tooltip("session:O", title="Session"),
+            alt.Tooltip("nb_formations:Q", title="Formations", format=","),
+            alt.Tooltip("ratio_agrege:Q", title="Pression agrégée", format=".2f"),
+            alt.Tooltip("ratio_median:Q", title="Pression médiane", format=".2f"),
+        ],
     )
-    graphe = styliser_graphe((ligne_chart + points_chart).properties(height=300))
-    return titre, graphe
+    etiquettes = base.mark_text(
+        dy=-12,
+        fontSize=12,
+        fontWeight=500,
+        color="#111827",
+    ).encode(text=alt.Text("ratio_agrege:Q", format=".1f"))
+    couche = (ligne_chart + points_chart + etiquettes).properties(height=280)
+    return titre, styliser_graphe(couche)
 
 
 def construire_graphe_heatmap(df_croise: pd.DataFrame) -> tuple[str, alt.LayerChart]:
@@ -457,8 +476,8 @@ def construire_graphe_heatmap(df_croise: pd.DataFrame) -> tuple[str, alt.LayerCh
     sous_ensemble = donnees[donnees["session"] == derniere_session]
     top = sous_ensemble.sort_values("ratio_agrege", ascending=False).iloc[0]
     titre = (
-        f"En {derniere_session}, la filière {top['filiere_agregee']} atteint "
-        f"{top['ratio_agrege']:.1f} candidats par place"
+        f"Matrice par session et filière : pic à {top['ratio_agrege']:.1f} "
+        f"cand./place ({top['filiere_agregee']}, {derniere_session})"
     )
 
     ordre_filieres = (
@@ -472,29 +491,29 @@ def construire_graphe_heatmap(df_croise: pd.DataFrame) -> tuple[str, alt.LayerCh
     )
 
     base = alt.Chart(donnees).encode(
-        x=alt.X("session:O", title="Session (année)", axis=alt.Axis(labelAngle=0)),
+        x=alt.X(
+            "session:O",
+            title="Session",
+            axis=alt.Axis(labelAngle=0, grid=False),
+        ),
         y=alt.Y(
             "filiere_agregee:N",
             sort=ordre_filieres,
-            title="Filière agrégée",
-            axis=alt.Axis(labelLimit=0),
+            title=None,
+            axis=alt.Axis(labelLimit=0, grid=False),
         ),
     )
-    rect = base.mark_rect(stroke="#FFFFFF", strokeWidth=1).encode(
+    rect = base.mark_rect(stroke="#FFFFFF", strokeWidth=1.5).encode(
         color=alt.Color(
             "ratio_agrege:Q",
             scale=alt.Scale(range=PALETTE_HEATMAP),
-            title="Candidats / place",
+            title="Cand. / place",
         ),
         tooltip=[
-            alt.Tooltip("session:O", title="Session (année)"),
+            alt.Tooltip("session:O", title="Session"),
             alt.Tooltip("filiere_agregee:N", title="Filière"),
             alt.Tooltip("nb_formations:Q", title="Formations", format=","),
-            alt.Tooltip(
-                "ratio_agrege:Q",
-                title="Pression agrégée (cand./place)",
-                format=".2f",
-            ),
+            alt.Tooltip("ratio_agrege:Q", title="Pression agrégée", format=".2f"),
             alt.Tooltip(
                 "taux_acces_median:Q",
                 title="Taux d'accès MESR médian (%)",
@@ -502,7 +521,7 @@ def construire_graphe_heatmap(df_croise: pd.DataFrame) -> tuple[str, alt.LayerCh
             ),
         ],
     )
-    texte = base.mark_text(baseline="middle", fontWeight="bold", fontSize=12).encode(
+    texte = base.mark_text(baseline="middle", fontWeight=600, fontSize=12).encode(
         text=alt.Text("ratio_agrege:Q", format=".1f"),
         color=alt.condition(
             alt.datum.ratio_agrege > milieu,
@@ -510,68 +529,77 @@ def construire_graphe_heatmap(df_croise: pd.DataFrame) -> tuple[str, alt.LayerCh
             alt.value("#111827"),
         ),
     )
-    graphe = styliser_graphe(
-        (rect + texte).properties(height=max(260, 36 * len(ordre_filieres)))
-    )
+    graphe = styliser_graphe((rect + texte).properties(height=alt.Step(36)))
     return titre, graphe
 
 
-def construire_graphe_filieres(df_fil: pd.DataFrame) -> tuple[str, alt.Chart]:
-    """Construit le classement sobre des filières par pression agrégée."""
+def construire_graphe_filieres(df_fil: pd.DataFrame) -> tuple[str, alt.LayerChart]:
+    """Construit le classement éditorial des filières par pression agrégée."""
     donnees = df_fil.dropna(subset=["ratio_agrege"]).sort_values(
         "ratio_agrege", ascending=False
     )
     top = donnees.iloc[0]
     titre = (
-        f"{top['filiere_agregee']} concentre la pression la plus élevée : "
+        f"{top['filiere_agregee']} en tête : "
         f"{top['ratio_agrege']:.1f} candidats par place"
     )
-    chart = (
-        alt.Chart(donnees)
-        .mark_bar(cornerRadiusEnd=2)
-        .encode(
-            x=alt.X(
-                "ratio_agrege:Q",
-                title="Pression agrégée (candidats / place)",
-                scale=alt.Scale(zero=True),
+    borne_x, pas_x = calculer_echelle_x(donnees["ratio_agrege"])
+
+    base = alt.Chart(donnees).encode(
+        x=alt.X(
+            "ratio_agrege:Q",
+            title="Candidats par place",
+            scale=alt.Scale(zero=True, domain=[0, borne_x]),
+            axis=alt.Axis(
+                tickCount=6,
+                tickMinStep=pas_x,
+                grid=False,
+                format=".0f",
             ),
-            y=alt.Y(
-                "filiere_agregee:N",
-                sort="-x",
-                title="Filière agrégée",
-                axis=alt.Axis(labelLimit=0),
-            ),
-            color=alt.Color(
-                "ratio_agrege:Q",
-                scale=alt.Scale(range=PALETTE_ARDOISE),
-                title="Candidats / place",
-            ),
-            tooltip=[
-                alt.Tooltip("filiere_agregee:N", title="Filière"),
-                alt.Tooltip("nb_formations:Q", title="Formations", format=","),
-                alt.Tooltip(
-                    "ratio_agrege:Q",
-                    title="Pression agrégée (cand./place)",
-                    format=".2f",
-                ),
-                alt.Tooltip(
-                    "taux_acces_median:Q",
-                    title="Taux d'accès MESR médian (%)",
-                    format=".1f",
-                ),
-            ],
-        )
-        .properties(height=max(250, 34 * len(donnees)))
+        ),
+        y=alt.Y(
+            "filiere_agregee:N",
+            sort="-x",
+            title=None,
+            scale=alt.Scale(paddingInner=0.45),
+            axis=alt.Axis(labelLimit=0, grid=False),
+        ),
     )
-    return titre, styliser_graphe(chart)
+    barres = base.mark_bar(
+        size=24,
+        cornerRadiusEnd=4,
+        color=COULEUR_PRINCIPALE,
+    ).encode(
+        tooltip=[
+            alt.Tooltip("filiere_agregee:N", title="Filière"),
+            alt.Tooltip("nb_formations:Q", title="Formations", format=","),
+            alt.Tooltip("ratio_agrege:Q", title="Pression agrégée", format=".2f"),
+            alt.Tooltip(
+                "taux_acces_median:Q",
+                title="Taux d'accès MESR médian (%)",
+                format=".1f",
+            ),
+        ],
+    )
+    valeurs = base.mark_text(
+        align="left",
+        baseline="middle",
+        dx=6,
+        fontSize=12,
+        fontWeight=500,
+        color="#111827",
+    ).encode(text=alt.Text("ratio_agrege:Q", format=".1f"))
+
+    graphe = styliser_graphe((barres + valeurs).properties(height=alt.Step(44)))
+    return titre, graphe
 
 
-def construire_graphe_statut_filiere(df_sf: pd.DataFrame) -> tuple[str, alt.Chart]:
+def construire_graphe_statut_filiere(df_sf: pd.DataFrame) -> tuple[str, alt.LayerChart]:
     """Compare Public et Privé à filière égale sans inférence causale."""
     donnees = df_sf.dropna(subset=["ratio_agrege"]).copy()
     if donnees["statut"].nunique() < 2:
         statut_seul = str(donnees["statut"].iloc[0])
-        titre = f"Pression par filière — statut {statut_seul} uniquement"
+        titre = f"Pression par filière — statut {statut_seul}"
     else:
         stats_statut = donnees.groupby("filiere_agregee", observed=True)[
             "ratio_agrege"
@@ -584,8 +612,7 @@ def construire_graphe_statut_filiere(df_sf: pd.DataFrame) -> tuple[str, alt.Char
             fil_ecart = str(ecarts.index[0])
             val_ecart = float(ecarts.iloc[0])
             titre = (
-                f"Public vs Privé à filière égale : écart maximal sur "
-                f"{fil_ecart} ({val_ecart:.1f} cand./place)"
+                f"Écart Public / Privé : {val_ecart:.1f} cand./place sur {fil_ecart}"
             )
 
     ordre_filieres = (
@@ -594,142 +621,180 @@ def construire_graphe_statut_filiere(df_sf: pd.DataFrame) -> tuple[str, alt.Char
         .sort_values(ascending=False)
         .index.tolist()
     )
+    borne_x, pas_x = calculer_echelle_x(donnees["ratio_agrege"])
     domaine = list(COULEURS_STATUT.keys())
     couleurs = list(COULEURS_STATUT.values())
-    chart = (
-        alt.Chart(donnees)
-        .mark_bar(cornerRadiusEnd=2)
-        .encode(
-            x=alt.X(
-                "ratio_agrege:Q",
-                title="Pression agrégée (candidats / place)",
-                scale=alt.Scale(zero=True),
+
+    base = alt.Chart(donnees).encode(
+        x=alt.X(
+            "ratio_agrege:Q",
+            title="Candidats par place",
+            scale=alt.Scale(zero=True, domain=[0, borne_x]),
+            axis=alt.Axis(
+                tickCount=6,
+                tickMinStep=pas_x,
+                grid=True,
+                gridColor="#E5E7EB",
+                format=".0f",
             ),
-            y=alt.Y(
-                "filiere_agregee:N",
-                sort=ordre_filieres,
-                title="Filière agrégée",
-                axis=alt.Axis(labelLimit=0),
-            ),
-            yOffset=alt.YOffset("statut:N"),
-            color=alt.Color(
-                "statut:N",
-                scale=alt.Scale(domain=domaine, range=couleurs),
-                title="Statut d'établissement",
-            ),
-            tooltip=[
-                alt.Tooltip("filiere_agregee:N", title="Filière"),
-                alt.Tooltip("statut:N", title="Statut"),
-                alt.Tooltip("nb_formations:Q", title="Formations", format=","),
-                alt.Tooltip(
-                    "ratio_agrege:Q",
-                    title="Pression agrégée (cand./place)",
-                    format=".2f",
-                ),
-                alt.Tooltip(
-                    "pct_admis_boursiers_median:Q",
-                    title="Boursiers admis médian (%)",
-                    format=".1f",
-                ),
-            ],
-        )
-        .properties(height=max(290, 44 * donnees["filiere_agregee"].nunique()))
+        ),
+        y=alt.Y(
+            "filiere_agregee:N",
+            sort=ordre_filieres,
+            title=None,
+            scale=alt.Scale(paddingInner=0.35),
+            axis=alt.Axis(labelLimit=0, grid=False),
+        ),
+        yOffset=alt.YOffset("statut:N", scale=alt.Scale(paddingInner=0.22)),
     )
-    return titre, styliser_graphe(chart)
+    barres = base.mark_bar(size=14, cornerRadiusEnd=4).encode(
+        color=alt.Color(
+            "statut:N",
+            scale=alt.Scale(domain=domaine, range=couleurs),
+            legend=alt.Legend(orient="top", title=None),
+        ),
+        tooltip=[
+            alt.Tooltip("filiere_agregee:N", title="Filière"),
+            alt.Tooltip("statut:N", title="Statut"),
+            alt.Tooltip("nb_formations:Q", title="Formations", format=","),
+            alt.Tooltip("ratio_agrege:Q", title="Pression agrégée", format=".2f"),
+            alt.Tooltip(
+                "pct_admis_boursiers_median:Q",
+                title="Boursiers admis médian (%)",
+                format=".1f",
+            ),
+        ],
+    )
+    valeurs = base.mark_text(
+        align="left",
+        baseline="middle",
+        dx=6,
+        fontSize=11,
+        fontWeight=500,
+        color="#111827",
+    ).encode(text=alt.Text("ratio_agrege:Q", format=".1f"))
+
+    graphe = styliser_graphe(
+        (barres + valeurs).properties(height=alt.Step(28, **{"for": "offset"}))
+    )
+    return titre, graphe
 
 
-def construire_graphe_regions(df_reg: pd.DataFrame) -> tuple[str, alt.Chart]:
-    """Classe les régions selon la pression agrégée avec labels intégraux."""
+def construire_graphe_regions(df_reg: pd.DataFrame) -> tuple[str, alt.LayerChart]:
+    """Classe les régions selon la pression agrégée avec valeurs en bout."""
     donnees = df_reg.dropna(subset=["ratio_agrege"]).sort_values(
         "ratio_agrege", ascending=False
     )
     top = donnees.iloc[0]
     titre = (
-        f"{top['region']} enregistre la pression la plus élevée du périmètre : "
+        f"{top['region']} en tête du périmètre : "
         f"{top['ratio_agrege']:.1f} candidats par place"
     )
-    chart = (
-        alt.Chart(donnees)
-        .mark_bar(cornerRadiusEnd=2)
-        .encode(
-            x=alt.X(
-                "ratio_agrege:Q",
-                title="Pression agrégée (candidats / place)",
-                scale=alt.Scale(zero=True),
+    borne_x, pas_x = calculer_echelle_x(donnees["ratio_agrege"])
+
+    base = alt.Chart(donnees).encode(
+        x=alt.X(
+            "ratio_agrege:Q",
+            title="Candidats par place",
+            scale=alt.Scale(zero=True, domain=[0, borne_x]),
+            axis=alt.Axis(
+                tickCount=6,
+                tickMinStep=pas_x,
+                grid=False,
+                format=".0f",
             ),
-            y=alt.Y(
-                "region:N",
-                sort="-x",
-                title="Région",
-                axis=alt.Axis(labelLimit=0),
-            ),
-            color=alt.Color(
-                "ratio_agrege:Q",
-                scale=alt.Scale(range=PALETTE_ARDOISE),
-                title="Candidats / place",
-            ),
-            tooltip=[
-                alt.Tooltip("region:N", title="Région"),
-                alt.Tooltip("nb_formations:Q", title="Formations", format=","),
-                alt.Tooltip("capacite:Q", title="Places cumulées", format=","),
-                alt.Tooltip(
-                    "nb_petites_capacites:Q",
-                    title="Formations < 10 places",
-                    format=",",
-                ),
-                alt.Tooltip(
-                    "ratio_agrege:Q",
-                    title="Pression agrégée (cand./place)",
-                    format=".2f",
-                ),
-                alt.Tooltip(
-                    "taux_acces_median:Q",
-                    title="Taux d'accès MESR médian (%)",
-                    format=".1f",
-                ),
-            ],
-        )
-        .properties(height=max(260, 28 * len(donnees)))
+        ),
+        y=alt.Y(
+            "region:N",
+            sort="-x",
+            title=None,
+            scale=alt.Scale(paddingInner=0.4),
+            axis=alt.Axis(labelLimit=0, grid=False),
+        ),
     )
-    return titre, styliser_graphe(chart)
+    barres = base.mark_bar(
+        size=18,
+        cornerRadiusEnd=4,
+        color=COULEUR_PRINCIPALE,
+    ).encode(
+        tooltip=[
+            alt.Tooltip("region:N", title="Région"),
+            alt.Tooltip("nb_formations:Q", title="Formations", format=","),
+            alt.Tooltip("capacite:Q", title="Places cumulées", format=","),
+            alt.Tooltip(
+                "nb_petites_capacites:Q",
+                title="Formations < 10 places",
+                format=",",
+            ),
+            alt.Tooltip("ratio_agrege:Q", title="Pression agrégée", format=".2f"),
+            alt.Tooltip(
+                "taux_acces_median:Q",
+                title="Taux d'accès MESR médian (%)",
+                format=".1f",
+            ),
+        ],
+    )
+    valeurs = base.mark_text(
+        align="left",
+        baseline="middle",
+        dx=6,
+        fontSize=11,
+        fontWeight=500,
+        color="#111827",
+    ).encode(text=alt.Text("ratio_agrege:Q", format=".1f"))
+
+    graphe = styliser_graphe((barres + valeurs).properties(height=alt.Step(30)))
+    return titre, graphe
 
 
 def construire_graphe_pression_acces(df_fs: pd.DataFrame) -> tuple[str, alt.Chart]:
     """Croise pression, taux d'accès MESR et boursiers admis par filière/statut."""
     donnees = df_fs.dropna(subset=["ratio_agrege", "taux_acces_median"]).copy()
-    titre = (
-        "Pression candidats/place vs taux d'accès MESR médian : "
-        "profil descriptif par filière et statut"
-    )
+    titre = "Profil descriptif : pression vs taux d'accès MESR médian"
+    borne_x, pas_x = calculer_echelle_x(donnees["ratio_agrege"])
+
     chart = (
         alt.Chart(donnees)
         .mark_circle(opacity=0.88, stroke="#1E293B", strokeWidth=1)
         .encode(
-            x=alt.X("ratio_agrege:Q", title="Pression agrégée (candidats / place)"),
+            x=alt.X(
+                "ratio_agrege:Q",
+                title="Candidats par place",
+                scale=alt.Scale(zero=True, domain=[0, borne_x]),
+                axis=alt.Axis(
+                    tickCount=6,
+                    tickMinStep=pas_x,
+                    grid=True,
+                    gridColor="#E5E7EB",
+                    format=".0f",
+                ),
+            ),
             y=alt.Y(
                 "taux_acces_median:Q",
                 title="Taux d'accès MESR médian (%)",
                 scale=alt.Scale(domain=[0, 100]),
+                axis=alt.Axis(
+                    tickCount=6,
+                    grid=True,
+                    gridColor="#E5E7EB",
+                    format=".0f",
+                ),
             ),
             size=alt.Size(
                 "nb_formations:Q",
-                title="Nombre de formations",
+                title="Formations",
                 scale=alt.Scale(range=[80, 900]),
             ),
             color=alt.Color(
                 "pct_admis_boursiers_median:Q",
                 scale=alt.Scale(range=PALETTE_ARDOISE),
-                title="Boursiers admis médian (%)",
+                title="Boursiers admis (%)",
             ),
             tooltip=[
                 alt.Tooltip("filiere_agregee:N", title="Filière"),
                 alt.Tooltip("statut:N", title="Statut"),
                 alt.Tooltip("nb_formations:Q", title="Formations", format=","),
-                alt.Tooltip(
-                    "ratio_agrege:Q",
-                    title="Pression agrégée (cand./place)",
-                    format=".2f",
-                ),
+                alt.Tooltip("ratio_agrege:Q", title="Pression agrégée", format=".2f"),
                 alt.Tooltip(
                     "taux_acces_median:Q",
                     title="Taux d'accès MESR médian (%)",
@@ -793,55 +858,58 @@ def afficher_alerte_etranger(df_zone: pd.DataFrame, df_reg: pd.DataFrame) -> Non
 def afficher_onglet_evolution(df: pd.DataFrame, mention: str) -> None:
     """Rend l'onglet d'évolution temporelle et de croisement session x filière."""
     df_session = agreger_par_session(df)
-    if df_session["ratio_agrege"].dropna().empty:
-        st.info("Aucun ratio valide à tracer sur les sessions filtrées.")
-    else:
-        titre_evo, chart_evo = construire_graphe_evolution(df_session)
-        st.subheader(titre_evo)
-        if len(df_session) == 1:
-            st.info(
-                "Une seule session sélectionnée : sélectionnez plusieurs "
-                "millésimes pour visualiser l'évolution pluriannuelle."
+    with st.container(border=True, key="chart_card_evo"):
+        if df_session["ratio_agrege"].dropna().empty:
+            st.info("Aucun ratio valide à tracer sur les sessions filtrées.")
+        else:
+            titre_evo, chart_evo = construire_graphe_evolution(df_session)
+            st.markdown(f"#### {titre_evo}")
+            if len(df_session) == 1:
+                st.info(
+                    "Une seule session sélectionnée : sélectionnez plusieurs "
+                    "millésimes pour visualiser l'évolution pluriannuelle."
+                )
+            st.altair_chart(chart_evo, width="stretch", theme=None)
+            st.caption(
+                f"{mention} | Pression agrégée = somme des candidats / "
+                "somme des places."
             )
-        st.altair_chart(chart_evo, width="stretch", theme=None)
-        st.caption(
-            f"{mention} | Pression agrégée = somme des candidats / somme des places."
-        )
 
-    st.divider()
     df_croise = agreger_session_filiere(df)
-    if df_croise["ratio_agrege"].dropna().empty:
-        st.info("Aucune combinaison session × filière exploitable.")
-    else:
-        titre_hm, chart_hm = construire_graphe_heatmap(df_croise)
-        st.subheader(titre_hm)
-        st.altair_chart(chart_hm, width="stretch", theme=None)
-        st.caption(mention)
+    with st.container(border=True, key="chart_card_hm"):
+        if df_croise["ratio_agrege"].dropna().empty:
+            st.info("Aucune combinaison session × filière exploitable.")
+        else:
+            titre_hm, chart_hm = construire_graphe_heatmap(df_croise)
+            st.markdown(f"#### {titre_hm}")
+            st.altair_chart(chart_hm, width="stretch", theme=None)
+            st.caption(mention)
 
 
 def afficher_onglet_filieres_statut(df: pd.DataFrame, mention: str) -> None:
     """Rend l'onglet de comparaison par filière et par statut Public/Privé."""
     df_fil = agreger_par_filiere(df)
-    if df_fil["ratio_agrege"].dropna().empty:
-        st.info("Aucune filière avec ratio valide sur ce périmètre.")
-    else:
-        titre_fil, chart_fil = construire_graphe_filieres(df_fil)
-        st.subheader(titre_fil)
-        st.altair_chart(chart_fil, width="stretch", theme=None)
-        st.caption(mention)
+    with st.container(border=True, key="chart_card_fil"):
+        if df_fil["ratio_agrege"].dropna().empty:
+            st.info("Aucune filière avec ratio valide sur ce périmètre.")
+        else:
+            titre_fil, chart_fil = construire_graphe_filieres(df_fil)
+            st.markdown(f"#### {titre_fil}")
+            st.altair_chart(chart_fil, width="stretch", theme=None)
+            st.caption(mention)
 
-    st.divider()
     df_statut = agreger_par(df, ["filiere_agregee", "statut"])
-    if df_statut["ratio_agrege"].dropna().empty:
-        st.info("Aucune comparaison Public / Privé disponible sur ce périmètre.")
-    else:
-        titre_stat, chart_stat = construire_graphe_statut_filiere(df_statut)
-        st.subheader(titre_stat)
-        st.altair_chart(chart_stat, width="stretch", theme=None)
-        st.caption(
-            f"{mention} | Comparaison descriptive à filière égale "
-            "(corrélation ≠ causalité)."
-        )
+    with st.container(border=True, key="chart_card_statut"):
+        if df_statut["ratio_agrege"].dropna().empty:
+            st.info("Aucune comparaison Public / Privé disponible sur ce périmètre.")
+        else:
+            titre_stat, chart_stat = construire_graphe_statut_filiere(df_statut)
+            st.markdown(f"#### {titre_stat}")
+            st.altair_chart(chart_stat, width="stretch", theme=None)
+            st.caption(
+                f"{mention} | Comparaison descriptive à filière égale "
+                "(corrélation ≠ causalité)."
+            )
 
 
 def afficher_onglet_territoires(df: pd.DataFrame, mention: str) -> None:
@@ -862,67 +930,74 @@ def afficher_onglet_territoires(df: pd.DataFrame, mention: str) -> None:
     df_zone = filtrer_perimetre_territorial(df, mode_geo)
     df_reg = agreger_par(df_zone, ["region"])
 
-    if df_reg["ratio_agrege"].dropna().empty:
-        st.info("Aucune région avec ratio valide sur ce périmètre géographique.")
-    else:
-        titre_reg, chart_reg = construire_graphe_regions(df_reg)
-        st.subheader(titre_reg)
-        afficher_alerte_etranger(df_zone, df_reg)
-        st.altair_chart(chart_reg, width="stretch", theme=None)
-        st.caption(f"{mention} | Vue géographique : {mode_geo}.")
+    with st.container(border=True, key="chart_card_reg"):
+        if df_reg["ratio_agrege"].dropna().empty:
+            st.info("Aucune région avec ratio valide sur ce périmètre géographique.")
+        else:
+            titre_reg, chart_reg = construire_graphe_regions(df_reg)
+            st.markdown(f"#### {titre_reg}")
+            afficher_alerte_etranger(df_zone, df_reg)
+            st.altair_chart(chart_reg, width="stretch", theme=None)
+            st.caption(f"{mention} | Vue géographique : {mode_geo}.")
 
-    st.divider()
     df_fs = agreger_par(df_zone, ["filiere_agregee", "statut"])
-    if df_fs.dropna(subset=["ratio_agrege", "taux_acces_median"]).empty:
-        st.info("Données insuffisantes pour croiser pression et taux d'accès MESR.")
-    else:
-        titre_sc, chart_sc = construire_graphe_pression_acces(df_fs)
-        st.subheader(titre_sc)
-        st.altair_chart(chart_sc, width="stretch", theme=None)
-        st.caption(
-            f"{mention} | Lecture strictement descriptive : chaque bulle agrège "
-            "un couple (filière, statut), sans modèle prédictif ni inférence causale."
-        )
+    with st.container(border=True, key="chart_card_sc"):
+        if df_fs.dropna(subset=["ratio_agrege", "taux_acces_median"]).empty:
+            st.info("Données insuffisantes pour croiser pression et taux d'accès MESR.")
+        else:
+            titre_sc, chart_sc = construire_graphe_pression_acces(df_fs)
+            st.markdown(f"#### {titre_sc}")
+            st.altair_chart(chart_sc, width="stretch", theme=None)
+            st.caption(
+                f"{mention} | Lecture strictement descriptive : chaque bulle agrège "
+                "un couple (filière, statut), sans modèle prédictif ni inférence "
+                "causale."
+            )
 
 
 def afficher_onglet_detail(df: pd.DataFrame, mention: str) -> None:
     """Rend l'explorateur tabulaire filtrable des formations."""
-    col_q, col_petite = st.columns([3, 2])
-    requete = col_q.text_input("Rechercher une formation (libellé exact ou partiel)")
-    seulement_petites = col_petite.checkbox(
-        f"Uniquement les petites capacités (< {SEUIL_PETITE_CAPACITE} places)",
-        value=False,
-    )
-
-    detail = df.copy()
-    if requete:
-        detail = detail[
-            detail["formation"].astype(str).str.contains(requete, case=False, na=False)
-        ]
-    if seulement_petites:
-        detail = detail[detail["petite_capacite"]]
-
-    detail = detail.assign(ratio_pression=detail["ratio_pression"].round(2))
-    colonnes_ordre = [
-        col
-        for col in (
-            "session",
-            "filiere_agregee",
-            "statut",
-            "region",
-            "departement",
-            "formation",
-            "nb_candidats",
-            "capacite",
-            "ratio_pression",
-            "petite_capacite",
-            "taux_acces",
-            "pct_admis_boursiers",
+    with st.container(border=True, key="chart_card_det"):
+        col_q, col_petite = st.columns([3, 2])
+        requete = col_q.text_input(
+            "Rechercher une formation (libellé exact ou partiel)"
         )
-        if col in detail.columns
-    ]
-    st.dataframe(detail[colonnes_ordre], width="stretch", hide_index=True)
-    st.caption(f"{mention} | {formater_entier(len(detail))} ligne(s) affichée(s).")
+        seulement_petites = col_petite.checkbox(
+            f"Uniquement les petites capacités (< {SEUIL_PETITE_CAPACITE} places)",
+            value=False,
+        )
+
+        detail = df.copy()
+        if requete:
+            detail = detail[
+                detail["formation"]
+                .astype(str)
+                .str.contains(requete, case=False, na=False)
+            ]
+        if seulement_petites:
+            detail = detail[detail["petite_capacite"]]
+
+        detail = detail.assign(ratio_pression=detail["ratio_pression"].round(2))
+        colonnes_ordre = [
+            col
+            for col in (
+                "session",
+                "filiere_agregee",
+                "statut",
+                "region",
+                "departement",
+                "formation",
+                "nb_candidats",
+                "capacite",
+                "ratio_pression",
+                "petite_capacite",
+                "taux_acces",
+                "pct_admis_boursiers",
+            )
+            if col in detail.columns
+        ]
+        st.dataframe(detail[colonnes_ordre], width="stretch", hide_index=True)
+        st.caption(f"{mention} | {formater_entier(len(detail))} ligne(s) affichée(s).")
 
 
 def ajouter_export_csv(df: pd.DataFrame) -> None:
